@@ -17,16 +17,12 @@ RUN set -eux; \
 	apk add --no-cache \
 		ca-certificates \
 		tzdata \
-        readline \
-        ncurses \
-        sqlite \
-        xz \
-        zlib \
 	;
 
 FROM base AS build
 
-RUN apk add --no-cache --virtual .build-deps \
+RUN set -eux; \
+    apk add --no-cache \
     gnupg \
     tar \
     xz \
@@ -109,34 +105,29 @@ RUN	nproc="$(nproc)"; \
 		"EXTRA_CFLAGS=${EXTRA_CFLAGS:-}" \
 		"LDFLAGS=${LDFLAGS:--Wl},-rpath='\$\$ORIGIN/../lib'" \
 		python \
-	; \
-	make install; \
-	\
-	cd /; \
-	rm -rf /usr/src/python; \
-	\
-	find /usr/local -depth \
+	;
+
+RUN	make install
+RUN find /usr/local -depth \
 		\( \
-			\( -type d -a \( -name test -o -name tests -o -name idle_test \) \) \
+			\( -type d -a \( -name test -o -name tests -o -name idle_test -o -name ensurepip -o -name turtledemo -o -name idlelib \) \) \
 			-o \( -type f -a \( -name '*.pyc' -o -name '*.pyo' -o -name 'libpython*.a' \) \) \
 		\) -exec rm -rf '{}' + \
 	; \
-	\
 	find /usr/local -type f -executable -not \( -name '*tkinter*' \) -exec scanelf --needed --nobanner --format '%n#p' '{}' ';' \
 		| tr ',' '\n' \
 		| sort -u \
 		| awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
-		| xargs -rt apk add --no-network --virtual .python-rundeps \
-	; \
-	apk del --no-network .build-deps; \
-	\
-	export PYTHONDONTWRITEBYTECODE=1; \
+		> /packages.txt \
+	;
+
+RUN export PYTHONDONTWRITEBYTECODE=1; \
 	python3 --version; \
 	pip3 --version
 
 # make some useful symlinks that are expected to exist ("/usr/local/bin/python" and friends)
 RUN set -eux; \
-	for src in idle3 pip3 pydoc3 python3 python3-config; do \
+	for src in pip3 python3 python3-config; do \
 		dst="$(echo "$src" | tr -d 3)"; \
 		[ -s "/usr/local/bin/$src" ]; \
 		[ ! -e "/usr/local/bin/$dst" ]; \
@@ -144,6 +135,10 @@ RUN set -eux; \
 	done
 
 FROM base
+
+COPY --from=build /packages.txt /
+
+RUN xargs apk add --no-cache < packages.txt
 
 COPY --from=build /usr/local /usr/local
 
